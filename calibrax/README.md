@@ -17,9 +17,9 @@ CalibraX is an interactive engineering demo for LiDAR-to-camera extrinsic calibr
 
 ### Coordinate frames
 
-The LiDAR frame is right-handed: \(X_L\) forward, \(Y_L\) left, \(Z_L\) up. The camera frame is \(X_C\) right, \(Y_C\) down, \(Z_C\) forward. The nominal axis conversion is
+The LiDAR frame is right-handed: $X_L$ forward, $Y_L$ left, and $Z_L$ up. The camera frame is $X_C$ right, $Y_C$ down, and $Z_C$ forward. The nominal axis conversion is:
 
-\[
+$$
 R_0 =
 \begin{bmatrix}
 0 & -1 & 0\\
@@ -28,21 +28,21 @@ R_0 =
 \end{bmatrix},
 \qquad
 (X_C,Y_C,Z_C)=(-Y_L,-Z_L,X_L).
-\]
+$$
 
-The six UI parameters are \([\phi,\theta,\psi,t_x,t_y,t_z]\): roll, pitch, and yaw in degrees in the UI (radians internally), followed by translation in metres. SciPy's lowercase `xyz` Euler convention is used. A perturbation is defined in camera coordinates and composed on the left:
+The six UI parameters are $[\phi,\theta,\psi,t_x,t_y,t_z]$: roll, pitch, and yaw in degrees in the UI (radians internally), followed by translation in metres. SciPy's lowercase `xyz` Euler convention is used. A perturbation is defined in camera coordinates and composed on the left:
 
-\[
+$$
 T_{CL}=T_{\text{perturb}}(\phi,\theta,\psi,t_x,t_y,t_z)\,T_0.
-\]
+$$
 
 Consequently, a zero perturbation equals the nominal conversion. Translation is in camera axes (right, down, forward), rather than LiDAR axes.
 
 ### Camera model and objective
 
-The image is 1280 × 720 pixels and uses \(f_x=f_y=800\) px, \(c_x=640\), and \(c_y=360\):
+The image is 1280 × 720 pixels and uses $f_x=f_y=800$ px, with principal point $c_x=640$ and $c_y=360$:
 
-\[
+$$
 K =
 \begin{bmatrix}
 800 & 0 & 640\\
@@ -51,7 +51,7 @@ K =
 \end{bmatrix},
 \qquad
 u=f_xX_C/Z_C+c_x,\quad v=f_yY_C/Z_C+c_y.
-\]
+$$
 
 The optimizer minimizes mean squared 2D reprojection residual over known synthetic LiDAR-to-pixel correspondences. RMSE is the square root of the mean squared 2D Euclidean residual in pixels. A finite depth barrier keeps candidate projections in front of the camera; bounded parameters prevent implausible search excursions. The known truth is the unperturbed nominal transform.
 
@@ -59,16 +59,16 @@ The optimizer minimizes mean squared 2D reprojection residual over known synthet
 
 The sidebar's **Gaussian noise σ** control adds optional measurement noise to the clean camera observations. The default is **0 px**, which leaves the existing calibration experience unchanged. For each point, independent horizontal and vertical measurement errors are sampled as
 
-\[
+$$
 \epsilon_u,\epsilon_v\sim\mathcal{N}(0,\sigma^2),\qquad
 (u_{\text{obs}},v_{\text{obs}})=(u_{\text{clean}}+\epsilon_u,\ v_{\text{clean}}+\epsilon_v).
-\]
+$$
 
 Noisy observations are kept separate from the clean projections and generated deterministically with seed `2026`; rerunning the Streamlit app does not change them. The 2D view uses cyan/blue for clean references, gold for noisy observations, and orange crosses for the current calibration.
 
 Click **Run noise experiment** in the dedicated dashboard section to evaluate **0.0, 0.5, 1.0, 1.5, and 2.0 px** standard deviation. Every run uses the same fixed seed and same nonzero initial perturbation: roll/pitch/yaw = 2.0°/−1.5°/2.5°, translation = (0.25, −0.18, 0.30) m. The optimizer is unchanged and fits each level against its generated observations. Results include final reprojection RMSE, recovered six parameters, optimizer status, and execution time.
 
-Rotation recovery error is the angle of the relative rotation \(R_{\text{est}}R_{\text{truth}}^\mathsf{T}\), calculated from its rotation matrix; it is not an Euler-angle difference. Translation recovery error is \(\|t_{\text{est}}-t_{\text{truth}}\|_2\). The experiment compares each fitted transform to the unchanged nominal ground-truth transform. **Run noise experiment** executes all five fits; changing sliders does not launch them. Use **Reset experiment results** to clear the last completed run.
+Rotation recovery error is the angle of the relative rotation $R_{\text{est}}R_{\text{truth}}^\mathsf{T}$, calculated from its rotation matrix; it is not an Euler-angle difference. Translation recovery error is $\|t_{\text{est}}-t_{\text{truth}}\|_2$. The experiment compares each fitted transform to the unchanged nominal ground-truth transform. **Run noise experiment** executes all five fits; changing sliders does not launch them. Use **Reset experiment results** to clear the last completed run.
 
 Measurement noise perturbs correspondences and limits how precisely a calibration can be recovered, even when the geometric model is otherwise exact. This remains a controlled synthetic experiment: Gaussian image noise alone does not model real camera detection errors, LiDAR measurement noise, outliers, lens effects, occlusion, or synchronization. Its results are not a claim about real-world sensor calibration performance.
 
@@ -82,7 +82,7 @@ Click **Run Monte Carlo Experiment** to begin; it is not started by changing a w
 
 For each noise level, means are computed over successful finite calibration results only. Standard deviations use the sample definition (`ddof=1`) when at least two trials succeed. With one successful trial, the mean is shown and standard deviation is undefined; with no successful trials, accuracy statistics are shown as unavailable, while failed-run count and success rate remain visible. Mean execution time averages all attempted trials, including failures.
 
-The three charts show mean reprojection RMSE, mean relative-rotation angle, and mean translation error versus noise level, each with ±1 sample standard deviation. Rotation error uses the angle extracted from \(R_{\text{est}}R_{\text{truth}}^\mathsf{T}\); translation error is the Euclidean difference of the transform translation vectors. These statistics characterize only this synthetic scene and noise model, not expected field performance.
+The three charts show mean reprojection RMSE, mean relative-rotation angle, and mean translation error versus noise level, each with ±1 sample standard deviation. Rotation error uses the angle extracted from $R_{\text{est}}R_{\text{truth}}^\mathsf{T}$; translation error is the Euclidean difference of the transform translation vectors. These statistics characterize only this synthetic scene and noise model, not expected field performance.
 
 ### Example executed result
 
