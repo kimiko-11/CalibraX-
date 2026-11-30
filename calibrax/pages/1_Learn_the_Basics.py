@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -317,7 +319,7 @@ st.markdown(
     """
 )
 st.page_link(
-    "app.py",
+    Path(__file__).resolve().parent.parent / "app.py",
     label="Open the calibration simulator",
     icon=":material/tune:",
     use_container_width=True,

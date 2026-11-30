@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 import plotly.graph_objects as go
@@ -475,7 +476,7 @@ st.markdown(
 
 render_learning_section()
 st.page_link(
-    "pages/1_Learn_the_Basics.py",
+    Path(__file__).resolve().parent / "pages" / "1_Learn_the_Basics.py",
     label="New here? Learn the basics",
     icon=":material/school:",
 )
