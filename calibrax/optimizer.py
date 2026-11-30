@@ -43,10 +43,10 @@ def calibrate_extrinsics(
 ) -> dict[str, object]:
     """Optimize all six perturbation parameters against known pixel matches.
 
-    The objective is mean squared 2D pixel residual. Invalid-depth candidates
-    receive a large finite penalty, while parameter bounds constrain the search.
-    The fitted transform is the perturbation composed with the fixed nominal
-    axis conversion, not an unconstrained replacement for that conversion.
+    The objective is mean squared 2D pixel residual plus a depth barrier for
+    points behind or too close to the camera. Parameter bounds constrain the
+    search. The fitted transform is the perturbation composed with the fixed
+    nominal axis conversion, not an unconstrained replacement for that conversion.
     """
     lidar_points = np.asarray(lidar_points, dtype=float)
     target_pixels = np.asarray(target_pixels, dtype=float)
@@ -68,12 +68,20 @@ def calibrate_extrinsics(
     initial_rmse = reprojection_rmse(lidar_points, target_pixels, initial_parameters)
 
     def objective(parameters: np.ndarray) -> float:
-        pixels, valid = _project_unclipped(lidar_points, parameters)
-        if not np.all(valid):
-            invalid_count = len(valid) - int(np.count_nonzero(valid))
-            return 1e12 + invalid_count * 1e9
+        camera_points = transform_points(
+            lidar_points, lidar_to_camera_transform(parameters)
+        )
+        depth = camera_points[:, 2]
+        safe_camera_points = camera_points.copy()
+        safe_camera_points[:, 2] = np.maximum(depth, 0.05)
+        pixels, _ = project_camera_points(
+            safe_camera_points, clip_to_image=False
+        )
         residual = pixels - target_pixels
-        return float(np.mean(np.sum(residual * residual, axis=1)))
+        pixel_loss = np.mean(np.sum(residual * residual, axis=1))
+        depth_violation = np.minimum(depth - 0.05, 0.0)
+        depth_penalty = 1e6 * np.sum(depth_violation * depth_violation)
+        return float(pixel_loss + depth_penalty)
 
     result = minimize(
         objective,
