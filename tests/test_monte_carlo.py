@@ -146,6 +146,28 @@ class MonteCarloTests(unittest.TestCase):
         np.testing.assert_array_equal(self.clean_pixels, pixels_before)
         np.testing.assert_array_equal(NOMINAL_TRANSFORM, transform_before)
 
+    def test_streamlit_navigation_loads_both_pages(self) -> None:
+        from streamlit.testing.v1 import AppTest
+
+        app_path = Path(__file__).resolve().parents[1] / "calibrax" / "app.py"
+        app = AppTest.from_file(str(app_path), default_timeout=90).run()
+        self.assertFalse(app.exception, [error.message for error in app.exception])
+        self.assertTrue(
+            any("LiDAR ↔ Camera Extrinsic Calibration" in item.value for item in app.markdown)
+        )
+
+        app.switch_page("pages/1_Learn_the_Basics.py").run()
+        self.assertFalse(app.exception, [error.message for error in app.exception])
+        self.assertTrue(
+            any("From a laser pulse to a pixel" in item.value for item in app.markdown)
+        )
+
+        app.switch_page("app.py").run()
+        self.assertFalse(app.exception, [error.message for error in app.exception])
+        self.assertTrue(
+            any("LiDAR ↔ Camera Extrinsic Calibration" in item.value for item in app.markdown)
+        )
+
     def test_statistics_use_sample_std_and_exclude_failed_runs(self) -> None:
         rows = [
             {
@@ -244,7 +266,7 @@ class MonteCarloTests(unittest.TestCase):
     def test_streamlit_monte_carlo_defaults_and_existing_single_run_remain(self) -> None:
         from streamlit.testing.v1 import AppTest
 
-        app_path = Path(__file__).resolve().parents[1] / "calibrax" / "app.py"
+        app_path = Path(__file__).resolve().parents[1] / "calibrax" / "simulator.py"
         app = AppTest.from_file(str(app_path), default_timeout=90).run()
         self.assertFalse(app.exception, [error.message for error in app.exception])
         self.assertEqual(
@@ -286,7 +308,7 @@ class MonteCarloTests(unittest.TestCase):
     def test_streamlit_handles_all_failed_monte_carlo_runs(self) -> None:
         from streamlit.testing.v1 import AppTest
 
-        app_path = Path(__file__).resolve().parents[1] / "calibrax" / "app.py"
+        app_path = Path(__file__).resolve().parents[1] / "calibrax" / "simulator.py"
         with patch(
             "noise_experiment.calibrate_extrinsics",
             return_value={

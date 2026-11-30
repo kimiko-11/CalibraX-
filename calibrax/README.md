@@ -117,7 +117,8 @@ flowchart LR
 | `data_gen.py` | Ground plane, cuboids, deterministic synthetic returns, and ideal image correspondences. |
 | `optimizer.py` | Bounded SciPy optimization and reprojection RMSE calculation. |
 | `noise_experiment.py` | Seeded Gaussian observations, relative-pose error metrics, single-run sweep, and Monte Carlo statistics. |
-| `app.py` | Streamlit controls, calibration metrics, and Plotly visualizations. |
+| `app.py` | Streamlit multipage navigation and shared page configuration. |
+| `simulator.py` | Calibration controls, diagnostics, experiments, and Plotly visualizations. |
 | `pages/1_Learn_the_Basics.py` | Story-led introduction to LiDAR, coordinate frames, camera pixels, and calibration, with an interactive projection demo. |
 | `requirements.txt` | Runtime dependencies. |
 

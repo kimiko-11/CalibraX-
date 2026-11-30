@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -13,12 +11,6 @@ FX = FY = 800.0
 CX = IMAGE_WIDTH / 2.0
 CY = IMAGE_HEIGHT / 2.0
 
-
-st.set_page_config(
-    page_title="Learn the Basics | CalibraX",
-    page_icon="📖",
-    layout="wide",
-)
 
 st.markdown(
     """
@@ -318,9 +310,7 @@ st.markdown(
     gets smaller.
     """
 )
-st.page_link(
-    Path(__file__).resolve().parent.parent / "app.py",
-    label="Open the calibration simulator",
-    icon=":material/tune:",
-    use_container_width=True,
+st.info(
+    "Choose **Calibration Simulator** from the page navigation in the sidebar "
+    "when you're ready to experiment."
 )
