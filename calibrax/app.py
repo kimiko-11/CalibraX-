@@ -474,6 +474,11 @@ st.markdown(
 )
 
 render_learning_section()
+st.page_link(
+    "pages/1_Learn_the_Basics.py",
+    label="New here? Learn the basics",
+    icon=":material/school:",
+)
 
 camera_points = transform_points(
     scene["lidar_correspondences"], lidar_to_camera_transform(parameters)

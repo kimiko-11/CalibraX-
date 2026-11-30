@@ -11,6 +11,7 @@ CalibraX is an interactive engineering demo for LiDAR-to-camera extrinsic calibr
 - Six-parameter SciPy calibration with before/after RMSE and recovered offsets.
 - Opt-in Gaussian image-noise control and a five-level calibration robustness experiment.
 - Independent-trial Monte Carlo evaluation with summary statistics and uncertainty bars.
+- A beginner-friendly basics page with a live 3D-position-to-pixel explorer.
 - No sensor drivers, datasets, or non-synthetic inputs.
 
 ## Mathematical foundations
@@ -117,6 +118,7 @@ flowchart LR
 | `optimizer.py` | Bounded SciPy optimization and reprojection RMSE calculation. |
 | `noise_experiment.py` | Seeded Gaussian observations, relative-pose error metrics, single-run sweep, and Monte Carlo statistics. |
 | `app.py` | Streamlit controls, calibration metrics, and Plotly visualizations. |
+| `pages/1_Learn_the_Basics.py` | Story-led introduction to LiDAR, coordinate frames, camera pixels, and calibration, with an interactive projection demo. |
 | `requirements.txt` | Runtime dependencies. |
 
 ## Install and launch locally
@@ -133,6 +135,9 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 streamlit run calibrax/app.py
 ```
+
+Use **Learn the Basics** in the app navigation for the introductory lesson, then
+choose **LiDAR ↔ Camera Extrinsic Calibration** to open the simulator.
 
 ### Windows
 
