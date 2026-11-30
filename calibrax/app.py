@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import numpy as np
 import plotly.graph_objects as go
 import streamlit as st
+from plotly.subplots import make_subplots
 
 from data_gen import generate_scene
 from geometry import (
@@ -14,9 +17,20 @@ from geometry import (
     NOMINAL_TRANSFORM,
     lidar_to_camera_transform,
     project_camera_points,
+    rotation_error_degrees,
     transform_points,
 )
-from optimizer import calibrate_extrinsics
+from noise_experiment import (
+    EXPERIMENT_INITIAL_PARAMETERS,
+    MONTE_CARLO_MASTER_SEED_DEFAULT,
+    MONTE_CARLO_TRIALS_DEFAULT,
+    NOISE_LEVELS_PX,
+    NOISE_RANDOM_SEED,
+    add_gaussian_image_noise,
+    run_monte_carlo_experiment,
+    run_noise_robustness_experiment,
+)
+from optimizer import calibrate_extrinsics, reprojection_rmse
 
 st.set_page_config(
     page_title="CalibraX | Extrinsic Calibration",
@@ -57,6 +71,11 @@ def load_scene() -> dict[str, np.ndarray]:
     return generate_scene(seed=17)
 
 
+@st.cache_data
+def cached_noisy_observations(clean_pixels: np.ndarray, sigma_px: float) -> np.ndarray:
+    return add_gaussian_image_noise(clean_pixels, sigma_px, seed=NOISE_RANDOM_SEED)
+
+
 def session_parameters() -> np.ndarray:
     if "calibration_parameters" not in st.session_state:
         st.session_state.calibration_parameters = DEFAULT_PARAMETERS.copy()
@@ -86,9 +105,11 @@ def reset_calibration() -> None:
 
 def run_calibration() -> None:
     initial = parameter_from_controls()
+    sigma_px = float(st.session_state.get("measurement_noise_sigma_px", 0.0))
+    observations = cached_noisy_observations(scene["pixels"], sigma_px)
     with st.spinner("Optimizing six extrinsic parameters…"):
         st.session_state.last_optimization = calibrate_extrinsics(
-            scene["lidar_correspondences"], scene["pixels"], initial
+            scene["lidar_correspondences"], observations, initial
         )
     optimized = np.asarray(st.session_state.last_optimization["parameters"])
     st.session_state.calibration_parameters = optimized
@@ -110,20 +131,22 @@ def format_parameters(parameters: np.ndarray) -> str:
 
 
 def camera_figure(
-    gt_pixels: np.ndarray,
+    clean_pixels: np.ndarray,
+    observation_pixels: np.ndarray,
+    noise_sigma_px: float,
     projected_pixels: np.ndarray,
     projected_valid: np.ndarray,
     points: np.ndarray,
 ) -> go.Figure:
-    visible_gt = np.all(np.isfinite(gt_pixels), axis=1)
+    visible_gt = np.all(np.isfinite(clean_pixels), axis=1)
     figure = go.Figure()
     ranges = np.linalg.norm(points[:, :2], axis=1)
     figure.add_trace(
         go.Scattergl(
-            x=gt_pixels[visible_gt, 0],
-            y=gt_pixels[visible_gt, 1],
+            x=clean_pixels[visible_gt, 0],
+            y=clean_pixels[visible_gt, 1],
             mode="markers",
-            name="Ground truth",
+            name="Clean ground truth",
             marker={
                 "color": ranges[visible_gt],
                 "colorscale": [[0, "#56d3e2"], [1, "#3683ba"]],
@@ -132,16 +155,38 @@ def camera_figure(
                 "size": 6,
                 "opacity": 0.75,
                 "colorbar": {
-                    "title": "Range (m)",
+                    "title": {"text": "Range (m)", "font": {"color": "#a7bac7"}},
                     "thickness": 9,
                     "len": 0.65,
                     "tickfont": {"color": "#a7bac7"},
-                    "titlefont": {"color": "#a7bac7"},
                 },
             },
             hovertemplate="Ground truth<br>u=%{x:.1f}px, v=%{y:.1f}px<extra></extra>",
         )
     )
+    if noise_sigma_px > 0:
+        visible_observations = (
+            np.all(np.isfinite(observation_pixels), axis=1)
+            & (observation_pixels[:, 0] >= 0)
+            & (observation_pixels[:, 0] < IMAGE_WIDTH)
+            & (observation_pixels[:, 1] >= 0)
+            & (observation_pixels[:, 1] < IMAGE_HEIGHT)
+        )
+        figure.add_trace(
+            go.Scattergl(
+                x=observation_pixels[visible_observations, 0],
+                y=observation_pixels[visible_observations, 1],
+                mode="markers",
+                name=f"Noisy observations · σ={noise_sigma_px:.1f}px",
+                marker={
+                    "color": "#eed16b",
+                    "size": 6,
+                    "symbol": "circle-open",
+                    "opacity": 0.9,
+                },
+                hovertemplate="Noisy observation<br>u=%{x:.1f}px, v=%{y:.1f}px<extra></extra>",
+            )
+        )
     figure.add_trace(
         go.Scattergl(
             x=projected_pixels[projected_valid, 0],
@@ -178,6 +223,49 @@ def camera_figure(
             "scaleanchor": "x",
             "scaleratio": 1,
         },
+    )
+    return figure
+
+
+def monte_carlo_metric_figure(
+    summaries: list[dict[str, object]],
+    mean_key: str,
+    std_key: str,
+    y_title: str,
+    color: str,
+) -> go.Figure:
+    means = [float(row[mean_key]) for row in summaries]
+    standard_deviations = [float(row[std_key]) for row in summaries]
+    figure = go.Figure(
+        go.Scatter(
+            x=[row["noise_sigma_px"] for row in summaries],
+            y=[value if np.isfinite(value) else None for value in means],
+            error_y={
+                "type": "data",
+                "array": [
+                    value if np.isfinite(value) else None
+                    for value in standard_deviations
+                ],
+                "visible": True,
+                "color": color,
+                "thickness": 1.5,
+                "width": 4,
+            },
+            mode="lines+markers",
+            marker={"color": color, "size": 9},
+            line={"color": color, "width": 2},
+            hovertemplate=f"Noise σ=%{{x:.1f}}px<br>{y_title}=%{{y:.4f}}<extra></extra>",
+        )
+    )
+    figure.update_layout(
+        height=300,
+        margin={"l": 12, "r": 12, "t": 12, "b": 12},
+        paper_bgcolor="#121920",
+        plot_bgcolor="#10151b",
+        font={"color": "#dce8ee"},
+        showlegend=False,
+        xaxis={"title": "Gaussian noise σ (px)", "gridcolor": "#26333c"},
+        yaxis={"title": y_title, "gridcolor": "#26333c", "rangemode": "tozero"},
     )
     return figure
 
@@ -282,7 +370,6 @@ def scene_figure(scene: dict[str, np.ndarray], parameters: np.ndarray) -> go.Fig
         "LiDAR frame",
         ("#f16f6f", "#75d895", "#689fe8"),
     )
-    camera_origin = np.array([0.0, 0.0, 0.0])
     camera_rotation_lidar = NOMINAL_TRANSFORM[:3, :3].T
     camera_transform = np.eye(4)
     camera_transform[:3, :3] = camera_rotation_lidar
@@ -336,19 +423,34 @@ with st.sidebar:
     st.slider("X · right", -2.0, 2.0, float(parameters[3]), 0.02, key="translation_x")
     st.slider("Y · down", -2.0, 2.0, float(parameters[4]), 0.02, key="translation_y")
     st.slider("Z · forward", -2.0, 2.0, float(parameters[5]), 0.02, key="translation_z")
+    st.markdown('<div class="section-label">CAMERA OBSERVATION NOISE</div>', unsafe_allow_html=True)
+    st.selectbox(
+        "Gaussian noise σ",
+        options=NOISE_LEVELS_PX,
+        index=0,
+        format_func=lambda value: f"{value:.1f} px",
+        key="measurement_noise_sigma_px",
+    )
     current = parameter_from_controls()
     if not np.allclose(current, parameters):
         st.session_state.calibration_parameters = current
         parameters = current
     st.markdown("---")
     reset_column, optimize_column = st.columns(2)
-    reset_column.button("Reset", use_container_width=True, on_click=reset_calibration)
+    reset_column.button("Reset", width="stretch", on_click=reset_calibration)
     optimize_column.button(
         "Auto-calibrate",
         type="primary",
-        use_container_width=True,
+        width="stretch",
         on_click=run_calibration,
     )
+
+measurement_noise_sigma_px = float(
+    st.session_state.get("measurement_noise_sigma_px", 0.0)
+)
+observations = cached_noisy_observations(
+    scene["pixels"], measurement_noise_sigma_px
+)
 
 st.markdown(
     """
@@ -368,13 +470,10 @@ camera_points = transform_points(
 projected_pixels, projected_valid = project_camera_points(
     camera_points, clip_to_image=True
 )
-residuals = projected_pixels[projected_valid] - scene["pixels"][projected_valid]
-rmse = (
-    float(np.sqrt(np.mean(np.sum(residuals**2, axis=1))))
-    if len(residuals)
-    else float("inf")
+rmse = reprojection_rmse(
+    scene["lidar_correspondences"], observations, parameters
 )
-rotation_error = float(np.degrees(np.linalg.norm(parameters[:3])))
+rotation_error = rotation_error_degrees(parameters)
 translation_error = float(np.linalg.norm(parameters[3:]))
 visible_count = int(np.count_nonzero(projected_valid))
 
@@ -390,12 +489,20 @@ metric_columns[3].metric(
 projection_column, scene_column = st.columns([1.06, 0.94], gap="medium")
 with projection_column:
     st.markdown("### Camera image plane")
-    st.caption("Cyan / blue = ground truth · orange × = current transform · color = range")
+    st.caption(
+        "Cyan / blue = clean reference · gold = noisy observations · "
+        "orange × = current transform · color = range"
+    )
     st.plotly_chart(
         camera_figure(
-            scene["pixels"], projected_pixels, projected_valid, scene["lidar_correspondences"]
+            scene["pixels"],
+            observations,
+            measurement_noise_sigma_px,
+            projected_pixels,
+            projected_valid,
+            scene["lidar_correspondences"],
         ),
-        use_container_width=True,
+        width="stretch",
         config={"displayModeBar": False},
     )
 with scene_column:
@@ -403,7 +510,7 @@ with scene_column:
     st.caption("X forward · Y left · Z up · camera axes shown at the sensor origin")
     st.plotly_chart(
         scene_figure(scene, parameters),
-        use_container_width=True,
+        width="stretch",
         config={"displayModeBar": False},
     )
 
@@ -412,9 +519,9 @@ diagnostic_left, diagnostic_right = st.columns([1.05, 0.95], gap="medium")
 with diagnostic_left:
     distances = np.linalg.norm(scene["lidar_correspondences"][:, :2], axis=1)
     displacement = np.full(len(distances), np.nan)
-    finite_both = projected_valid & np.all(np.isfinite(scene["pixels"]), axis=1)
+    finite_both = projected_valid & np.all(np.isfinite(observations), axis=1)
     displacement[finite_both] = np.linalg.norm(
-        projected_pixels[finite_both] - scene["pixels"][finite_both], axis=1
+        projected_pixels[finite_both] - observations[finite_both], axis=1
     )
     displacement_figure = go.Figure(
         go.Scattergl(
@@ -436,7 +543,7 @@ with diagnostic_left:
         yaxis={"title": "Pixel displacement (px)", "gridcolor": "#26333c", "rangemode": "tozero"},
     )
     st.plotly_chart(
-        displacement_figure, use_container_width=True, config={"displayModeBar": False}
+        displacement_figure, width="stretch", config={"displayModeBar": False}
     )
 with diagnostic_right:
     optimization = st.session_state.get("last_optimization")
@@ -473,10 +580,368 @@ with diagnostic_right:
         )
         st.markdown("")
         st.markdown(
-            "**Why range matters**  \n"
-            "A rotation changes ray direction, so the resulting pixel shift grows "
-            "with distance. A translation has its strongest angular effect on nearby points."
+            "**Range dependence**  \n"
+            "For points on the same ray, a pure rotation produces approximately "
+            "the same pixel shift at every range. Translation produces larger "
+            "pixel shifts nearby; this plot reflects the current combined offsets "
+            "and scene geometry."
         )
+
+st.markdown("## Noise Robustness Experiment")
+st.markdown(
+    "Measure how reproducible Gaussian image-coordinate noise affects recovery. "
+    "Each noise level uses the same fixed six-DoF starting perturbation and seed; "
+    "the experiment runs only when requested."
+)
+st.caption(
+    "Noise model: independent εu, εv ~ N(0, σ²), seed "
+    f"{NOISE_RANDOM_SEED}. Rotation error is the angle of "
+    "R_est R_truthᵀ; translation error is the Euclidean transform-translation difference."
+)
+experiment_run_column, experiment_reset_column = st.columns([1, 1])
+run_experiment_clicked = experiment_run_column.button(
+    "Run noise experiment", type="primary", key="run_noise_experiment"
+)
+reset_experiment_clicked = experiment_reset_column.button(
+    "Reset experiment results", key="reset_noise_experiment"
+)
+if run_experiment_clicked:
+    with st.spinner("Running five reproducible calibration experiments…"):
+        st.session_state.noise_experiment_results = run_noise_robustness_experiment(
+            scene["lidar_correspondences"],
+            scene["pixels"],
+            seed=NOISE_RANDOM_SEED,
+            initial_parameters=EXPERIMENT_INITIAL_PARAMETERS,
+        )
+        st.session_state.noise_experiment_timestamp = datetime.now().astimezone().strftime(
+            "%Y-%m-%d %H:%M:%S %Z"
+        )
+elif reset_experiment_clicked:
+    st.session_state.pop("noise_experiment_results", None)
+    st.session_state.pop("noise_experiment_timestamp", None)
+
+experiment_results = st.session_state.get("noise_experiment_results")
+if experiment_results:
+    successful_runs = sum(bool(row["success"]) for row in experiment_results)
+    st.info(
+        f"Latest completed run: {st.session_state.noise_experiment_timestamp} · "
+        f"{successful_runs}/{len(experiment_results)} optimizations succeeded."
+    )
+    if successful_runs < len(experiment_results):
+        st.warning(
+            "Some optimizations failed. Their status remains failed and their "
+            "error details are retained below."
+        )
+
+    rmse_figure = go.Figure(
+        go.Scatter(
+            x=[row["noise_sigma_px"] for row in experiment_results],
+            y=[row["final_rmse_px"] for row in experiment_results],
+            mode="lines+markers",
+            marker={"color": "#64cbd5", "size": 9},
+            line={"color": "#64cbd5", "width": 2},
+            name="Final reprojection RMSE",
+            hovertemplate="Noise σ=%{x:.1f}px<br>RMSE=%{y:.3f}px<extra></extra>",
+        )
+    )
+    rmse_figure.update_layout(
+        height=300,
+        margin={"l": 12, "r": 12, "t": 12, "b": 12},
+        paper_bgcolor="#121920",
+        plot_bgcolor="#10151b",
+        font={"color": "#dce8ee"},
+        xaxis={"title": "Image noise σ (px)", "gridcolor": "#26333c"},
+        yaxis={"title": "Final RMSE (px)", "gridcolor": "#26333c", "rangemode": "tozero"},
+    )
+
+    error_figure = make_subplots(specs=[[{"secondary_y": True}]])
+    error_figure.add_trace(
+        go.Scatter(
+            x=[row["noise_sigma_px"] for row in experiment_results],
+            y=[row["rotation_error_deg"] for row in experiment_results],
+            mode="lines+markers",
+            name="Rotation error",
+            marker={"color": "#ff9d59", "size": 8},
+            line={"color": "#ff9d59"},
+            hovertemplate="Noise σ=%{x:.1f}px<br>Rotation=%{y:.4f}°<extra></extra>",
+        ),
+        secondary_y=False,
+    )
+    error_figure.add_trace(
+        go.Scatter(
+            x=[row["noise_sigma_px"] for row in experiment_results],
+            y=[row["translation_error_m"] for row in experiment_results],
+            mode="lines+markers",
+            name="Translation error",
+            marker={"color": "#7eace7", "size": 8},
+            line={"color": "#7eace7"},
+            hovertemplate="Noise σ=%{x:.1f}px<br>Translation=%{y:.5f}m<extra></extra>",
+        ),
+        secondary_y=True,
+    )
+    error_figure.update_layout(
+        height=300,
+        margin={"l": 12, "r": 12, "t": 12, "b": 12},
+        paper_bgcolor="#121920",
+        plot_bgcolor="#10151b",
+        font={"color": "#dce8ee"},
+        legend={"orientation": "h", "y": 1.12},
+    )
+    error_figure.update_xaxes(title_text="Image noise σ (px)", gridcolor="#26333c")
+    error_figure.update_yaxes(
+        title_text="Rotation error (degrees)", gridcolor="#26333c", secondary_y=False
+    )
+    error_figure.update_yaxes(
+        title_text="Translation error (metres)", gridcolor="#26333c", secondary_y=True
+    )
+
+    rmse_column, error_column = st.columns(2, gap="medium")
+    with rmse_column:
+        st.markdown("### Reprojection RMSE vs. Noise Level")
+        st.plotly_chart(
+            rmse_figure, width="stretch", config={"displayModeBar": False}
+        )
+    with error_column:
+        st.markdown("### Extrinsic Parameter Error vs. Noise Level")
+        st.plotly_chart(
+            error_figure, width="stretch", config={"displayModeBar": False}
+        )
+
+    def format_number(value: float, precision: int) -> str:
+        return f"{value:.{precision}f}" if np.isfinite(value) else "—"
+
+    result_table = []
+    for row in experiment_results:
+        recovered = np.asarray(row["parameters"])
+        result_table.append(
+            {
+                "Noise (px)": f"{row['noise_sigma_px']:.1f}",
+                "Final RMSE (px)": format_number(row["final_rmse_px"], 4),
+                "Rotation error (deg)": format_number(row["rotation_error_deg"], 4),
+                "Translation error (m)": format_number(row["translation_error_m"], 5),
+                "Optimizer success": "Yes" if row["success"] else "No",
+                "Time (s)": format_number(row["execution_time_s"], 3),
+                "Roll (deg)": format_number(np.rad2deg(recovered[0]), 4),
+                "Pitch (deg)": format_number(np.rad2deg(recovered[1]), 4),
+                "Yaw (deg)": format_number(np.rad2deg(recovered[2]), 4),
+                "tx (m)": format_number(recovered[3], 5),
+                "ty (m)": format_number(recovered[4], 5),
+                "tz (m)": format_number(recovered[5], 5),
+            }
+        )
+    st.markdown("### Results table")
+    st.table(result_table)
+    failed_results = [row for row in experiment_results if not row["success"]]
+    if failed_results:
+        with st.expander("Optimization failure details"):
+            for row in failed_results:
+                st.write(
+                    f"σ={row['noise_sigma_px']:.1f}px: "
+                    f"{row['message'] or 'optimizer did not converge'}"
+                )
+else:
+    st.caption(
+        "No robustness run is stored yet. Run the experiment to generate the five-level "
+        "comparison; changing calibration sliders does not launch it."
+    )
+
+st.markdown("## Monte Carlo Robustness Evaluation")
+st.markdown(
+    "Repeat calibration with independent image-noise realizations to estimate the "
+    "average accuracy and trial-to-trial variability. The ground-truth scene and "
+    "initial six-DoF perturbation stay fixed across all trials."
+)
+monte_carlo_controls = st.columns(2)
+with monte_carlo_controls[0]:
+    monte_carlo_trials = int(
+        st.number_input(
+            "Trials per noise level",
+            min_value=1,
+            max_value=100,
+            value=MONTE_CARLO_TRIALS_DEFAULT,
+            step=1,
+            key="monte_carlo_trials_control",
+        )
+    )
+with monte_carlo_controls[1]:
+    monte_carlo_seed = int(
+        st.number_input(
+            "Master random seed",
+            min_value=0,
+            max_value=2**32 - 1,
+            value=MONTE_CARLO_MASTER_SEED_DEFAULT,
+            step=1,
+            key="monte_carlo_seed_control",
+        )
+    )
+
+monte_carlo_run_column, monte_carlo_reset_column = st.columns([1, 1])
+run_monte_carlo_clicked = monte_carlo_run_column.button(
+    "Run Monte Carlo Experiment",
+    type="primary",
+    key="run_monte_carlo_experiment",
+)
+reset_monte_carlo_clicked = monte_carlo_reset_column.button(
+    "Reset Monte Carlo results",
+    key="reset_monte_carlo_experiment",
+)
+if run_monte_carlo_clicked:
+    total_runs = len(NOISE_LEVELS_PX) * monte_carlo_trials
+    progress_bar = st.progress(0.0, text=f"Preparing {total_runs} calibration runs…")
+
+    def update_monte_carlo_progress(completed: int, total: int) -> None:
+        progress_bar.progress(
+            completed / total,
+            text=f"Calibration runs: {completed}/{total}",
+        )
+
+    with st.spinner("Running independent Monte Carlo trials…"):
+        monte_carlo_result = run_monte_carlo_experiment(
+            scene["lidar_correspondences"],
+            scene["pixels"],
+            num_trials=monte_carlo_trials,
+            master_seed=monte_carlo_seed,
+            initial_parameters=EXPERIMENT_INITIAL_PARAMETERS,
+            progress_callback=update_monte_carlo_progress,
+        )
+    progress_bar.empty()
+    monte_carlo_result["completed_at"] = datetime.now().astimezone().strftime(
+        "%Y-%m-%d %H:%M:%S %Z"
+    )
+    st.session_state.monte_carlo_experiment_result = monte_carlo_result
+elif reset_monte_carlo_clicked:
+    st.session_state.pop("monte_carlo_experiment_result", None)
+
+monte_carlo_result = st.session_state.get("monte_carlo_experiment_result")
+if monte_carlo_result:
+    summaries = monte_carlo_result["summary"]
+    trial_results = monte_carlo_result["trials"]
+    attempted_runs = len(trial_results)
+    successful_runs = sum(int(row["successful_runs"]) for row in summaries)
+    st.info(
+        f"Latest completed run: {monte_carlo_result['completed_at']} · "
+        f"{monte_carlo_result['num_trials_per_level']} trials/noise level · "
+        f"master seed {monte_carlo_result['master_seed']} · "
+        f"{successful_runs}/{attempted_runs} successful."
+    )
+    st.caption(
+        "Levels: "
+        + ", ".join(f"{value:.1f}px" for value in monte_carlo_result["noise_levels_px"])
+        + " · Initial perturbation: "
+        + format_parameters(np.asarray(monte_carlo_result["initial_parameters"]))
+    )
+    if successful_runs < attempted_runs:
+        st.warning(
+            "Some optimizations failed. Failed runs are excluded from accuracy "
+            "statistics and remain visible in the detailed trial results."
+        )
+
+    rmse_mc_figure = monte_carlo_metric_figure(
+        summaries,
+        "mean_rmse_px",
+        "std_rmse_px",
+        "Mean reprojection RMSE (px)",
+        "#64cbd5",
+    )
+    rotation_mc_figure = monte_carlo_metric_figure(
+        summaries,
+        "mean_rotation_error_deg",
+        "std_rotation_error_deg",
+        "Mean rotation error (degrees)",
+        "#ff9d59",
+    )
+    translation_mc_figure = monte_carlo_metric_figure(
+        summaries,
+        "mean_translation_error_m",
+        "std_translation_error_m",
+        "Mean translation error (metres)",
+        "#7eace7",
+    )
+    mc_chart_columns = st.columns(3, gap="medium")
+    with mc_chart_columns[0]:
+        st.markdown("### Reprojection RMSE vs. Noise Level")
+        st.plotly_chart(
+            rmse_mc_figure, width="stretch", config={"displayModeBar": False}
+        )
+    with mc_chart_columns[1]:
+        st.markdown("### Rotation Recovery Error vs. Noise Level")
+        st.plotly_chart(
+            rotation_mc_figure,
+            width="stretch",
+            config={"displayModeBar": False},
+        )
+    with mc_chart_columns[2]:
+        st.markdown("### Translation Recovery Error vs. Noise Level")
+        st.plotly_chart(
+            translation_mc_figure,
+            width="stretch",
+            config={"displayModeBar": False},
+        )
+
+    def format_stat(value: float, precision: int) -> str:
+        return f"{value:.{precision}f}" if np.isfinite(value) else "—"
+
+    summary_table = []
+    for row in summaries:
+        summary_table.append(
+            {
+                "Noise level (px)": f"{row['noise_sigma_px']:.1f}",
+                "Successful runs": f"{row['successful_runs']}/{row['trials']}",
+                "Failed runs": row["failed_runs"],
+                "Success rate": f"{100 * row['success_rate']:.1f}%",
+                "Mean RMSE (px)": format_stat(row["mean_rmse_px"], 4),
+                "RMSE std (px)": format_stat(row["std_rmse_px"], 4),
+                "Mean rotation error (deg)": format_stat(
+                    row["mean_rotation_error_deg"], 5
+                ),
+                "Rotation error std (deg)": format_stat(
+                    row["std_rotation_error_deg"], 5
+                ),
+                "Mean translation error (m)": format_stat(
+                    row["mean_translation_error_m"], 6
+                ),
+                "Translation error std (m)": format_stat(
+                    row["std_translation_error_m"], 6
+                ),
+                "Mean time (s)": format_stat(row["mean_execution_time_s"], 3),
+            }
+        )
+    st.markdown("### Monte Carlo summary")
+    st.table(summary_table)
+
+    with st.expander(f"Detailed trial results ({attempted_runs} runs)"):
+        detailed_rows = []
+        for row in trial_results:
+            recovered = np.asarray(row["parameters"])
+            detailed_rows.append(
+                {
+                    "Noise σ (px)": row["noise_sigma_px"],
+                    "Trial": row["trial"],
+                    "Noise seed": row["noise_seed"],
+                    "Final RMSE (px)": row["final_rmse_px"],
+                    "Rotation error (deg)": row["rotation_error_deg"],
+                    "Translation error (m)": row["translation_error_m"],
+                    "Success": row["success"],
+                    "Time (s)": row["execution_time_s"],
+                    "Roll (deg)": np.rad2deg(recovered[0]),
+                    "Pitch (deg)": np.rad2deg(recovered[1]),
+                    "Yaw (deg)": np.rad2deg(recovered[2]),
+                    "tx (m)": recovered[3],
+                    "ty (m)": recovered[4],
+                    "tz (m)": recovered[5],
+                }
+            )
+        st.dataframe(
+            detailed_rows,
+            width="stretch",
+            hide_index=True,
+            height=420,
+        )
+else:
+    st.caption(
+        "No Monte Carlo results are stored yet. Defaults are 30 trials per noise "
+        "level and master seed 2026. Configuration changes do not run the experiment."
+    )
 
 with st.expander("Projection model and conventions"):
     st.markdown(
@@ -497,8 +962,9 @@ with st.expander("Projection model and conventions"):
         u=800X_C/Z_C+640,\quad v=800Y_C/Z_C+360.
         \]
         **Objective.** Minimize the mean squared 2D residual over known
-        LiDAR-to-pixel pairs. Points behind the camera are excluded from live
-        image metrics and are assigned a large finite penalty during optimization.
+        LiDAR-to-pixel pairs. Live RMSE and optimization use the same un-clipped
+        correspondence set; the optimizer applies a finite depth barrier to keep
+        projections in front of the camera.
         """
     )
     st.caption(
