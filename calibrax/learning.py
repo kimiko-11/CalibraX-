@@ -1,347 +1,248 @@
-"""Educational UI for the CalibraX synthetic calibration application."""
+"""Beginner-friendly learning UI for the CalibraX calibration simulator."""
 
 from __future__ import annotations
 
 import streamlit as st
 
 
-_WALKTHROUGH = {
-    "1 · Generate a synthetic environment": (
-        "CalibraX creates a sampled ground plane and three cuboid obstacles "
-        "centred 10 m, 25 m, and 50 m ahead. The scene and its ideal camera "
-        "pixels are generated deterministically, so every experiment starts "
-        "from the same known geometry.",
-        "Look at the Synthetic LiDAR scene and Camera image plane above. The "
-        "three obstacle ranges make it easier to compare near and far points.",
-    ),
-    "2 · Introduce calibration errors": (
-        "Use the sidebar sliders to add roll, pitch, yaw, or camera-frame "
-        "translation offsets. They simulate a sensor setup whose estimated "
-        "alignment differs from the nominal LiDAR-to-camera alignment.",
-        "Start with one small change at a time (for example, yaw +1° or "
-        "X · right +0.10 m) so its effect is easy to isolate.",
-    ),
-    "3 · Observe the misalignment": (
-        "The orange crosses show the current calibration; cyan/blue points "
-        "are the clean synthetic reference. Their separation is the "
-        "reprojection residual. The displacement plot shows how that "
-        "separation varies with point range.",
-        "A small rotation often shifts points across the image at all ranges. "
-        "A translation usually moves nearby points more in pixels than "
-        "distant points. The combined effect also depends on scene geometry.",
-    ),
-    "4 · Understand synthetic correspondences": (
-        "A correspondence pairs a known LiDAR 3D point with the pixel where "
-        "that same synthetic point should appear. CalibraX creates these "
-        "pairs directly from its known scene and nominal transform; users do "
-        "not need to annotate real images.",
-        "The optimizer compares each transformed 3D point's predicted pixel "
-        "with its paired reference pixel.",
-    ),
-    "5 · Run Auto-calibrate": (
-        "Click Auto-calibrate in the sidebar. The bounded optimizer adjusts "
-        "roll, pitch, yaw, and tx/ty/tz together to reduce mean squared "
-        "pixel residual over the known correspondences.",
-        "The fitted values are offsets applied to the fixed nominal "
-        "coordinate conversion, not a replacement for that conversion.",
-    ),
-    "6 · Evaluate the results": (
-        "Compare Initial RMSE with Final RMSE and inspect the recovered "
-        "parameters. A lower final RMSE means the predicted points lie "
-        "closer to their synthetic reference pixels.",
-        "Use Reset to start again. A near-zero synthetic error demonstrates "
-        "recovery for this idealized scene; it is not evidence of equivalent "
-        "accuracy on real sensors.",
-    ),
-}
+_ERROR_EXAMPLES = (
+    ("Roll", "roll", 1.0, "°", "Turn around the camera's right-pointing X axis."),
+    ("Pitch", "pitch", 1.0, "°", "Turn around the camera's downward Y axis."),
+    ("Yaw", "yaw", 1.0, "°", "Turn around the camera's forward-looking Z axis."),
+    ("tx · right", "translation_x", 0.10, " m", "Move the points sideways in the image."),
+    ("ty · down", "translation_y", 0.10, " m", "Move the points up or down in the image."),
+    ("tz · forward", "translation_z", 0.10, " m", "Change apparent point size; nearby points are affected more."),
+)
+
+
+def _set_demo_parameter(key: str, value: float) -> None:
+    """Set an existing sidebar control before Streamlit reruns the app."""
+    st.session_state[key] = value
 
 
 def render_learning_section() -> None:
-    """Render the tutorial in its own visual container."""
+    """Render a hands-on tutorial without changing calibration calculations."""
     with st.container(key="learning-section"):
-        _render_learning_content()
-
-
-def _render_learning_content() -> None:
-    """Render tutorial content without changing calibration state or calculations."""
-    st.markdown("## Learn Calibration")
-    st.caption(
-        "A guided introduction to LiDAR-camera alignment, the projection model, "
-        "and the controls in this simulator."
-    )
-
-    with st.container(border=True):
-        st.markdown("### Quick Start")
-        quick_start = st.columns(4)
-        quick_start[0].markdown("**1 · Look**  \nCompare the synthetic scene with its camera projection.")
-        quick_start[1].markdown("**2 · Perturb**  \nChange one sidebar angle or translation slider.")
-        quick_start[2].markdown("**3 · Calibrate**  \nClick **Auto-calibrate** and watch the RMSE.")
-        quick_start[3].markdown("**4 · Compare**  \nReview initial/final errors, then click **Reset**.")
-
-    foundations_tab, errors_tab, projection_tab, workflow_tab, results_tab = st.tabs(
-        [
-            "1 · Fundamentals",
-            "2 · Six errors",
-            "3 · 3D → 2D projection",
-            "4 · App walkthrough",
-            "5 · Results",
-        ]
-    )
-
-    with foundations_tab:
-        st.markdown("### What is LiDAR-camera extrinsic calibration?")
-        left, right = st.columns(2, gap="medium")
-        with left:
-            st.markdown(
-                r"""
-                **LiDAR** sends out laser pulses and measures how long their
-                reflections take to return. Those distances, combined with
-                beam directions, form a set of 3D points.
-
-                **A camera** records light on a 2D image sensor. Each image
-                location is a pixel; by itself, a pixel does not say how far
-                away the visible object is.
-                """
-            )
-        with right:
-            st.markdown(
-                r"""
-                A robot or vehicle can use LiDAR depth and camera appearance
-                together—for example, to associate a measured obstacle with
-                the object seen in an image. The sensors have different
-                physical origins and axis directions, so their coordinates
-                are not directly interchangeable.
-
-                **Extrinsic calibration** finds the rotation and translation
-                that relate the LiDAR frame to the camera frame.
-                """
-            )
-        st.info(
-            "Imagine LiDAR detecting a car correctly, but the estimated sensor "
-            "alignment is wrong. When its 3D returns are projected into the "
-            "camera image, they land beside the car instead of on it. The car "
-            "and the LiDAR measurements have not moved—the transform is wrong."
+        st.markdown("## Learn Calibration")
+        st.caption(
+            "Try a small change, watch where the dots move, then let CalibraX "
+            "find the alignment again."
         )
-        with st.expander("Intrinsic vs. extrinsic calibration"):
+
+        with st.container(border=True):
+            st.markdown("### Start here · your first experiment")
             st.markdown(
                 """
-                **Intrinsics** describe how a camera maps camera-frame rays to
-                pixels: focal lengths, principal point, and (in fuller models)
-                lens distortion. **Extrinsics** describe where one sensor
-                frame is relative to another: a rotation and translation.
+                **The idea:** LiDAR measures *where* things are in 3D. A camera
+                shows *where they appear* in a flat picture. Calibration lines
+                those two views up.
 
-                CalibraX keeps its pinhole camera intrinsics fixed and
-                estimates the six extrinsic offsets. Its synthetic projection
-                does not model lens distortion.
+                1. Click **Try +1° yaw** below.
+                2. Look at **Camera image plane** below this lesson. Orange ×
+                   marks are the shifted LiDAR points; cyan/blue marks are
+                   where the same points should be.
+                3. Click **Auto-calibrate** in the left sidebar. Watch the
+                   orange marks move toward the reference and the RMSE drop.
+                4. Click **Reset** in the sidebar to try again.
                 """
             )
-        with st.expander("The coordinate frames used by this app"):
-            st.markdown(
-                """
-                | Frame | +X | +Y | +Z |
-                |---|---|---|---|
-                | LiDAR | forward | left | up |
-                | Camera | right | down | forward |
-
-                The nominal conversion maps LiDAR coordinates to camera
-                coordinates. Its matrix columns show where the LiDAR X, Y,
-                and Z axes point in the camera frame.
-                """
+            st.button(
+                "Try +1° yaw",
+                key="learning_quick_yaw",
+                on_click=_set_demo_parameter,
+                args=("yaw", 1.0),
             )
-            st.latex(
-                r"(X_C,Y_C,Z_C)=(-Y_L,-Z_L,X_L),\qquad "
-                r"R_0=\begin{bmatrix}0&-1&0\\0&0&-1\\1&0&0\end{bmatrix}"
-            )
-            st.markdown(
-                "The six offsets are applied in camera coordinates: first the "
-                "nominal conversion, then the perturbation. Translation is "
-                "therefore right, down, and forward—not LiDAR X/Y/Z."
-            )
-            st.latex(r"T_{CL}=T_{\mathrm{perturb}}T_0")
-            st.code(
-                "LiDAR point  →  nominal axis conversion  →  camera-frame "
-                "perturbation  →  camera projection  →  pixel",
-                language=None,
+            st.caption(
+                "The example changes the real sidebar control. You can also "
+                "adjust any slider yourself; use Reset to clear the offsets."
             )
 
-    with errors_tab:
-        st.markdown("### Six calibration errors")
-        st.markdown(
-            "The sidebar exposes three rotation offsets (degrees) and three "
-            "translation offsets (metres). For this app, rotation is the "
-            "camera-frame lowercase `xyz` Euler sequence used by SciPy; the "
-            "three angles compose in that sequence."
+        basics_tab, try_tab, projection_tab, results_tab = st.tabs(
+            [
+                "What am I looking at?",
+                "Try the six errors",
+                "How does projection work?",
+                "Calibrate & read results",
+            ]
         )
-        rotation_column, translation_column = st.columns(2, gap="medium")
-        with rotation_column:
-            st.markdown("#### Rotations · camera axes")
-            st.markdown(
-                """
-                - **Roll (X):** turn about camera +X (right), like twisting
-                  around a horizontal rod pointing to the right.
-                - **Pitch (Y):** turn about camera +Y (down), like tipping
-                  around a rod pointing down the image.
-                - **Yaw (Z):** turn about camera +Z (forward), like spinning
-                  around the viewing direction.
-                """
-            )
-        with translation_column:
-            st.markdown("#### Translations · camera axes")
-            st.markdown(
-                """
-                - **tx (X · right):** slide the estimated camera-frame
-                  alignment sideways.
-                - **ty (Y · down):** slide it toward the bottom of the image.
-                - **tz (Z · forward):** move it along the viewing direction.
-                """
-            )
-        with st.expander("Why can a small error be visible?"):
+
+        with basics_tab:
+            st.markdown("### Two sensors, two views")
+            left, right = st.columns(2, gap="medium")
+            with left:
                 st.markdown(
                     """
-                    Near the image centre, a small rotation of 1° (about 0.0175
-                    radians) can shift a point by roughly 14 pixels with this
-                    camera. A sideways translation has a depth-dependent effect:
-                    a 10 cm offset is about 8 pixels at 10 m, but only 1.6 pixels
-                    at 50 m. These are small-angle,
-                near-centre examples, not exact predictions for every point.
+                    **LiDAR** sends laser light and measures how long it takes
+                    to bounce back. The distances become 3D dots around the
+                    vehicle.
 
-                The live displacement-versus-range plot makes this contrast
-                observable. Rotation and translation together can reinforce
-                or partially cancel one another.
-                """
-            )
-                st.latex(r"\text{rotation shift}\approx f\theta=800(0.0175)\approx14\text{ px}")
-                st.latex(r"\text{translation shift}\approx\frac{f\,t}{Z}")
-        st.caption(
-            "Axes and rotation composition above follow the implementation: "
-            "camera-frame perturbation × nominal LiDAR-to-camera conversion."
-        )
+                    **A camera** collects light into a flat image made of
+                    pixels. A pixel tells us a direction in the picture, not
+                    distance by itself.
+                    """
+                )
+            with right:
+                st.markdown(
+                    """
+                    Using both helps a vehicle connect an object's distance
+                    with its appearance. But the sensors face different
+                    directions and sit in different places. Their coordinate
+                    axes do not automatically line up.
 
-    with projection_tab:
-        st.markdown("### From a LiDAR point to an image pixel")
-        st.markdown(
-            """
-            1. **Measure:** LiDAR returns a 3D point `p_L` in its own frame.
-            2. **Transform:** rotate and translate it into camera coordinates.
-            3. **Project:** use camera intrinsics to convert the camera-frame
-               direction into image coordinates.
-            4. **Compare:** measure the pixel difference from the known
-               corresponding image point.
-            """
-        )
-        with st.expander("Coordinate frames and extrinsic transform", expanded=True):
+                    **Extrinsic calibration** is finding the rotation and
+                    shift that make the LiDAR dots land in the right place in
+                    the camera image.
+                    """
+                )
+            st.info(
+                "Think of a car seen by both sensors. LiDAR finds the car, but "
+                "a wrong alignment draws its orange dots beside the car in the "
+                "image. The sensors are fine—the estimated alignment needs "
+                "correcting."
+            )
+            st.markdown("### The scene in this simulator")
             st.markdown(
-                """
-                A **coordinate frame** is the origin and axis basis used to
-                express a point. CalibraX transforms a LiDAR point using
-                homogeneous coordinates: it applies the nominal axis
-                conversion first, followed by the estimated camera-frame
-                perturbation.
-                """
+                "CalibraX makes a flat ground and three box-shaped objects "
+                "about **10 m, 25 m, and 50 m** away. It already knows where "
+                "each 3D dot should land in its ideal camera image. These "
+                "known pairs let you try calibration without taking photos "
+                "or marking points by hand."
             )
-            st.latex(
-                r"\tilde p_C=T_{CL}\tilde p_L,\qquad "
-                r"T_{CL}=T_{\mathrm{perturb}}T_0,\qquad "
-                r"T_{\mathrm{perturb}}=\begin{bmatrix}R_{\mathrm{perturb}}&t_C\\0&1\end{bmatrix}"
-            )
-            st.markdown(
-                "Here `T_0` is the fixed nominal conversion; "
-                "`R_perturb` comes from the camera-frame lowercase `xyz` "
-                "Euler angles (roll, pitch, yaw); and `t_C = (tx, ty, tz)` "
-                "is translation in metres along camera right/down/forward. "
-                "The UI shows angles in degrees and the calculation uses radians."
-            )
-        with st.expander("Intrinsics, focal length, and principal point"):
-            st.markdown(
-                """
-                The **intrinsic matrix** `K` contains the camera projection
-                parameters. CalibraX uses an image size of 1280 × 720 pixels,
-                focal lengths of 800 pixels, and a principal point at
-                (640, 360).
-                """
-            )
-            st.latex(
-                r"K=\begin{bmatrix}f_x&0&c_x\\0&f_y&c_y\\0&0&1\end{bmatrix}"
-            )
-            st.latex(
-                r"u=f_x\frac{X_C}{Z_C}+c_x,\qquad "
-                r"v=f_y\frac{Y_C}{Z_C}+c_y"
-            )
-            st.markdown(
-                "Here `X_C`, `Y_C`, and `Z_C` are camera-frame coordinates; "
-                "`Z_C` is forward depth; `u` and `v` are pixel coordinates; "
-                "`f_x` and `f_y` are focal lengths in pixels; and "
-                "`(c_x, c_y)` is the principal point."
-            )
-        with st.expander("What is reprojection error?"):
-            st.markdown(
-                """
-                For `N` known 3D-to-2D matches, `(u_i, v_i)` is the predicted
-                pixel and `(u_i*, v_i*)` is its reference pixel. CalibraX
-                reports the root mean square 2D residual in pixels:
-                """
-            )
-            st.latex(
-                r"\mathrm{RMSE}=\sqrt{\frac{1}{N}\sum_{i=1}^{N}"
-                r"\left[(u_i-u_i^*)^2+(v_i-v_i^*)^2\right]}\;\text{pixels}"
-            )
-            st.markdown(
-                "This summarizes how far projected points are from their "
-                "paired pixels. The optimizer minimizes the corresponding "
-                "mean squared residual and keeps points in front of the camera."
-            )
+            with st.expander("Camera settings vs. sensor alignment"):
+                st.markdown(
+                    """
+                    **Camera intrinsics** are its built-in image settings:
+                    focal length and the image centre. **Extrinsics** are the
+                    rotation and position that align the camera with LiDAR.
+                    This app keeps the camera settings fixed and changes only
+                    the six alignment offsets.
+                    """
+                )
 
-    with workflow_tab:
-        st.markdown("### Interactive walkthrough")
-        st.caption(
-            "Choose a step to see what the app is doing and what to try in its "
-            "sidebar, plots, and result panel."
-        )
-        selected_step = st.selectbox(
-            "Walkthrough step",
-            list(_WALKTHROUGH),
-            key="learning_walkthrough_step",
-        )
-        explanation, observation = _WALKTHROUGH[selected_step]
-        st.markdown(f"**{explanation}**")
-        st.info(observation)
-        st.markdown(
-            """
-            **Synthetic correspondences** are pairs of generated LiDAR points
-            and their ideal reference pixels. Because this app knows both the
-            generated scene and nominal transform, it can create the pairs
-            automatically instead of asking you to annotate real-world
-            images. Auto-calibrate estimates all six offsets against those
-            pairs.
-            """
-        )
+        with try_tab:
+            st.markdown("### Change one thing and watch")
+            st.markdown(
+                "Each button below sets one small offset in the existing "
+                "sidebar. Then look at the camera plot: orange × marks are "
+                "the current projection; cyan/blue marks are the reference. "
+                "Try one button at a time, then use **Reset** before the next."
+            )
+            st.caption(
+                "The three angles are turns around camera axes. The three "
+                "shifts are in camera directions: right, down, and forward."
+            )
+            columns = st.columns(3, gap="medium")
+            for index, (label, key, amount, unit, effect) in enumerate(_ERROR_EXAMPLES):
+                with columns[index % 3]:
+                    with st.container(border=True):
+                        st.markdown(f"**{label}**")
+                        st.caption(effect)
+                        st.button(
+                            f"Try +{amount:g}{unit}",
+                            key=f"learning_try_{key}",
+                            on_click=_set_demo_parameter,
+                            args=(key, amount),
+                            width="stretch",
+                        )
+            with st.expander("Why can a tiny change move dots noticeably?"):
+                st.markdown(
+                    """
+                    The camera turns directions into pixels. A small turn can
+                    move points across many pixels. A sideways shift of 10 cm
+                    is about 8 pixels at 10 m, but only about 1.6 pixels at
+                    50 m with this camera. That is why the near and far boxes
+                    are useful to compare.
 
-    with results_tab:
-        st.markdown("### Read the calibration results")
-        left, right = st.columns(2, gap="medium")
-        with left:
+                    The exact movement depends on which axis you change and
+                    where the point is. Try the buttons and watch the plot
+                    rather than memorizing a rule.
+                    """
+                )
+
+        with projection_tab:
+            st.markdown("### Follow one dot from LiDAR to camera")
             st.markdown(
                 """
-                **RMSE** is a typical 2D pixel residual over the matched
-                points. A lower value means the projected points, on average,
-                are closer to their target pixels. Compare **Initial RMSE**
-                (the slider settings before fitting) with **Final RMSE**
-                (after fitting), and compare all six starting offsets with
-                the recovered parameters.
+                **1. LiDAR finds a 3D dot** — for example, a point on one of
+                the boxes.
+
+                **2. CalibraX converts its coordinates** from the LiDAR axes
+                to the camera axes, then applies the six offsets.
+
+                **3. The camera model turns the 3D position into a pixel** —
+                the spot where that dot should appear in the image.
+
+                **4. CalibraX compares spots.** The gap between the orange
+                prediction and its reference is the reprojection error.
                 """
             )
-        with right:
+            st.info(
+                "In this app the LiDAR points +X forward, +Y left, +Z up. "
+                "Camera points +X right, +Y down, +Z forward. The sliders "
+                "describe turns and shifts in the **camera** directions."
+            )
+            with st.expander("Optional: the math behind those steps"):
+                st.markdown(
+                    "The app first converts LiDAR axes to camera axes, then "
+                    "applies a camera-frame rotation and shift. The rotation "
+                    "uses SciPy's lowercase `xyz` Euler convention."
+                )
+                st.latex(
+                    r"(X_C,Y_C,Z_C)=(-Y_L,-Z_L,X_L),\qquad "
+                    r"T_{CL}=T_{\mathrm{perturb}}T_0"
+                )
+                st.markdown(
+                    "For camera coordinates `(X_C, Y_C, Z_C)`, the focal "
+                    "length sets the image scale and the principal point is "
+                    "the image centre `(640, 360)`."
+                )
+                st.latex(
+                    r"u=800\frac{X_C}{Z_C}+640,\qquad "
+                    r"v=800\frac{Y_C}{Z_C}+360"
+                )
+                st.markdown(
+                    "`u` and `v` are pixel positions. `Z_C` is distance "
+                    "forward from the camera. The division by depth is why "
+                    "nearby points move more from a translation."
+                )
+
+        with results_tab:
+            st.markdown("### Let Auto-calibrate undo the change")
             st.markdown(
                 """
-                A low error is not automatically perfect real-world
-                calibration. This scene has exact synthetic correspondences
-                and fixed pinhole intrinsics; real systems also face noisy
-                measurements, missed or ambiguous matches, occlusion,
-                distortion, timing differences, and model mismatch.
+                **Auto-calibrate** searches for values of all six offsets
+                that bring the orange dots close to their known reference
+                spots. Those saved 3D-to-pixel pairs are called
+                **correspondences**—a match between a LiDAR dot and its
+                correct image pixel. CalibraX creates them automatically for
+                this synthetic scene.
                 """
             )
-        st.warning(
-            "Treat CalibraX as a way to understand projection and optimization. "
-            "Its synthetic recovery results are not validation on real LiDAR "
-            "and camera data."
-        )
+            st.markdown("### Read the result")
+            st.markdown(
+                """
+                - **Initial RMSE** is the average starting mismatch, in pixels.
+                - **Final RMSE** is the mismatch after fitting. Smaller means
+                  the dots are closer to their reference spots.
+                - **Recovered parameters** show the six offsets the optimizer
+                  chose. With a +1° yaw test, look for yaw moving back toward
+                  zero.
+                """
+            )
+            st.warning(
+                "A low error here means the optimizer matched this clean "
+                "synthetic scene. Real cameras and LiDAR have noise, missed "
+                "matches, lens effects, and timing differences, so a good "
+                "simulator result does not prove real sensors are calibrated."
+            )
+            with st.expander("Optional: what does RMSE calculate?"):
+                st.markdown(
+                    "For every matched dot, measure its horizontal and "
+                    "vertical pixel gap. RMSE combines those gaps into one "
+                    "typical error value in pixels:"
+                )
+                st.latex(
+                    r"\mathrm{RMSE}=\sqrt{\frac{1}{N}\sum_{i=1}^{N}"
+                    r"\left[(u_i-u_i^*)^2+(v_i-v_i^*)^2\right]}"
+                    r"\;\text{pixels}"
+                )

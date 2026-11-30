@@ -419,14 +419,19 @@ with st.sidebar:
     st.markdown("## ⌖ CalibraX")
     st.caption("EXTRINSIC CALIBRATION LAB")
     st.markdown("---")
+    for key, value in zip(
+        ("roll", "pitch", "yaw", "translation_x", "translation_y", "translation_z"),
+        (*np.rad2deg(parameters[:3]), *parameters[3:]),
+    ):
+        st.session_state.setdefault(key, float(value))
     st.markdown('<div class="section-label">ROTATION ERROR · DEGREES</div>', unsafe_allow_html=True)
-    st.slider("Roll", -8.0, 8.0, float(np.rad2deg(parameters[0])), 0.1, key="roll")
-    st.slider("Pitch", -8.0, 8.0, float(np.rad2deg(parameters[1])), 0.1, key="pitch")
-    st.slider("Yaw", -8.0, 8.0, float(np.rad2deg(parameters[2])), 0.1, key="yaw")
+    st.slider("Roll", -8.0, 8.0, step=0.1, key="roll")
+    st.slider("Pitch", -8.0, 8.0, step=0.1, key="pitch")
+    st.slider("Yaw", -8.0, 8.0, step=0.1, key="yaw")
     st.markdown('<div class="section-label">TRANSLATION ERROR · METRES</div>', unsafe_allow_html=True)
-    st.slider("X · right", -2.0, 2.0, float(parameters[3]), 0.02, key="translation_x")
-    st.slider("Y · down", -2.0, 2.0, float(parameters[4]), 0.02, key="translation_y")
-    st.slider("Z · forward", -2.0, 2.0, float(parameters[5]), 0.02, key="translation_z")
+    st.slider("X · right", -2.0, 2.0, step=0.02, key="translation_x")
+    st.slider("Y · down", -2.0, 2.0, step=0.02, key="translation_y")
+    st.slider("Z · forward", -2.0, 2.0, step=0.02, key="translation_z")
     st.markdown('<div class="section-label">CAMERA OBSERVATION NOISE</div>', unsafe_allow_html=True)
     st.selectbox(
         "Gaussian noise σ",
