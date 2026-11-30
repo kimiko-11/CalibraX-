@@ -50,6 +50,9 @@ st.markdown(
     h1, h2, h3 { color: #edf5fb; letter-spacing: -0.025em; }
     .hero { border: 1px solid #263b49; background: linear-gradient(115deg,#16232d,#121920);
             border-radius: 12px; padding: 1.2rem 1.45rem; margin-bottom: 1rem; }
+    .st-key-learning-section { background: #192630; border: 1px solid #2b414e;
+                               border-radius: 12px; padding: 1rem 1.2rem 1.2rem;
+                               margin: .5rem 0 1.5rem; }
     .eyebrow { color: #55c5d8; font-size: .73rem; font-weight: 700; letter-spacing: .15em; }
     .subtle { color: #9aabb8; }
     .section-label { color: #70c8d7; font-size: .75rem; font-weight: 700; letter-spacing: .12em;

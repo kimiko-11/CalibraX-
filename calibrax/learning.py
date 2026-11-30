@@ -57,7 +57,13 @@ _WALKTHROUGH = {
 
 
 def render_learning_section() -> None:
-    """Render the tutorial without changing calibration state or calculations."""
+    """Render the tutorial in its own visual container."""
+    with st.container(key="learning-section"):
+        _render_learning_content()
+
+
+def _render_learning_content() -> None:
+    """Render tutorial content without changing calibration state or calculations."""
     st.markdown("## Learn Calibration")
     st.caption(
         "A guided introduction to LiDAR-camera alignment, the projection model, "
