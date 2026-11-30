@@ -948,27 +948,32 @@ else:
 
 with st.expander("Projection model and conventions"):
     st.markdown(
-        r"""
-        **Frames.** LiDAR uses \(X\) forward, \(Y\) left, \(Z\) up. Camera uses
-        \(X\) right, \(Y\) down, \(Z\) forward. The nominal rotation maps
-        \((X_L,Y_L,Z_L)\mapsto(-Y_L,-Z_L,X_L)\).
+        """
+        **Frames.** LiDAR uses X forward, Y left, and Z up. Camera uses X
+        right, Y down, and Z forward. The nominal conversion maps
+        `(X_L, Y_L, Z_L)` to `(-Y_L, -Z_L, X_L)`.
 
-        **Composition.** A parameter vector \([\phi,\theta,\psi,t_x,t_y,t_z]\)
-        applies a camera-frame perturbation on the left:
-        \(T_{CL}=T_{\mathrm{perturb}}(\phi,\theta,\psi,t)\,T_{\mathrm{nominal}}\).
-        Angles use SciPy's lowercase `xyz` Euler convention; zero parameters
-        reproduce the nominal conversion exactly.
+        **Composition.** The parameter vector is `[roll, pitch, yaw, tx, ty,
+        tz]`. Its camera-frame perturbation is applied after the fixed nominal
+        conversion. Angles use SciPy's lowercase `xyz` Euler convention;
+        zero offsets reproduce the nominal conversion exactly.
 
-        **Intrinsics and projection.**
-        \[
-        K=\begin{bmatrix}800&0&640\\0&800&360\\0&0&1\end{bmatrix},\quad
-        u=800X_C/Z_C+640,\quad v=800Y_C/Z_C+360.
-        \]
+        **Intrinsics and projection.** The image is 1280 × 720 pixels, with
+        focal lengths of 800 pixels and principal point `(640, 360)`.
         **Objective.** Minimize the mean squared 2D residual over known
         LiDAR-to-pixel pairs. Live RMSE and optimization use the same un-clipped
         correspondence set; the optimizer applies a finite depth barrier to keep
         projections in front of the camera.
         """
+    )
+    st.latex(r"(X_C,Y_C,Z_C)=(-Y_L,-Z_L,X_L)")
+    st.latex(
+        r"T_{CL}=T_{\mathrm{perturb}}T_0,\qquad "
+        r"K=\begin{bmatrix}800&0&640\\0&800&360\\0&0&1\end{bmatrix}"
+    )
+    st.latex(
+        r"u=800\frac{X_C}{Z_C}+640,\qquad "
+        r"v=800\frac{Y_C}{Z_C}+360"
     )
     st.caption(
         f"Image: {IMAGE_WIDTH} × {IMAGE_HEIGHT} px · "

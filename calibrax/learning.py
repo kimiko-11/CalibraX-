@@ -131,21 +131,27 @@ def render_learning_section() -> None:
             )
         with st.expander("The coordinate frames used by this app"):
             st.markdown(
-                r"""
+                """
                 | Frame | +X | +Y | +Z |
                 |---|---|---|---|
                 | LiDAR | forward | left | up |
                 | Camera | right | down | forward |
 
-                The nominal axis conversion is
-                \((X_C,Y_C,Z_C)=(-Y_L,-Z_L,X_L)\). In other words, the
-                nominal rotation is
-                \(R_0=\\begin{bmatrix}0&-1&0\\\\0&0&-1\\\\1&0&0\\end{bmatrix}\).
-                The app's six offsets are applied in the camera frame:
-                \(T_{CL}=T_{\\mathrm{perturb}}T_0\). Translation therefore
-                means right, down, and forward—not LiDAR X/Y/Z.
+                The nominal conversion maps LiDAR coordinates to camera
+                coordinates. Its matrix columns show where the LiDAR X, Y,
+                and Z axes point in the camera frame.
                 """
             )
+            st.latex(
+                r"(X_C,Y_C,Z_C)=(-Y_L,-Z_L,X_L),\qquad "
+                r"R_0=\begin{bmatrix}0&-1&0\\0&0&-1\\1&0&0\end{bmatrix}"
+            )
+            st.markdown(
+                "The six offsets are applied in camera coordinates: first the "
+                "nominal conversion, then the perturbation. Translation is "
+                "therefore right, down, and forward—not LiDAR X/Y/Z."
+            )
+            st.latex(r"T_{CL}=T_{\mathrm{perturb}}T_0")
             st.code(
                 "LiDAR point  →  nominal axis conversion  →  camera-frame "
                 "perturbation  →  camera projection  →  pixel",
@@ -184,14 +190,13 @@ def render_learning_section() -> None:
                 """
             )
         with st.expander("Why can a small error be visible?"):
-            st.markdown(
-                r"""
-                Near the image centre, a small rotation of \(1^\circ\)
-                (\(\approx0.0175\) rad) can shift a point by roughly
-                \(f\theta=800(0.0175)\approx14\) pixels for this camera.
-                Translation has a depth-dependent effect: a 10 cm sideways
-                offset produces about \(800(0.10)/10=8\) pixels at 10 m, but
-                only about \(1.6\) pixels at 50 m. These are small-angle,
+                st.markdown(
+                    """
+                    Near the image centre, a small rotation of 1° (about 0.0175
+                    radians) can shift a point by roughly 14 pixels with this
+                    camera. A sideways translation has a depth-dependent effect:
+                    a 10 cm offset is about 8 pixels at 10 m, but only 1.6 pixels
+                    at 50 m. These are small-angle,
                 near-centre examples, not exact predictions for every point.
 
                 The live displacement-versus-range plot makes this contrast
@@ -199,6 +204,8 @@ def render_learning_section() -> None:
                 or partially cancel one another.
                 """
             )
+                st.latex(r"\text{rotation shift}\approx f\theta=800(0.0175)\approx14\text{ px}")
+                st.latex(r"\text{translation shift}\approx\frac{f\,t}{Z}")
         st.caption(
             "Axes and rotation composition above follow the implementation: "
             "camera-frame perturbation × nominal LiDAR-to-camera conversion."
@@ -207,8 +214,8 @@ def render_learning_section() -> None:
     with projection_tab:
         st.markdown("### From a LiDAR point to an image pixel")
         st.markdown(
-            r"""
-            1. **Measure:** LiDAR returns a 3D point \(p_L\) in its own frame.
+            """
+            1. **Measure:** LiDAR returns a 3D point `p_L` in its own frame.
             2. **Transform:** rotate and translate it into camera coordinates.
             3. **Project:** use camera intrinsics to convert the camera-frame
                direction into image coordinates.
@@ -218,68 +225,64 @@ def render_learning_section() -> None:
         )
         with st.expander("Coordinate frames and extrinsic transform", expanded=True):
             st.markdown(
-                r"""
-                A **coordinate frame** is the origin and axis basis used to
-                express a point. Use homogeneous column vectors
-                \(\tilde p_L=[X_L,Y_L,Z_L,1]^\mathsf{T}\). CalibraX applies
-                the nominal axis conversion first, then the estimated
-                camera-frame perturbation:
-
-                \[
-                T_{CL}=T_{\mathrm{perturb}}T_0,\qquad
-                T_{\mathrm{perturb}}=
-                \begin{bmatrix}R_{\mathrm{perturb}}&t_C\\0&1\end{bmatrix},
-                \qquad
-                \tilde p_C=T_{CL}\tilde p_L.
-                \]
-
-                Here \(T_0\) is the fixed nominal frame conversion,
-                \(R_{\mathrm{perturb}}\) is built from the `xyz` angles
-                \([\mathrm{roll},\mathrm{pitch},\mathrm{yaw}]\), and
-                \(t_C=[t_x,t_y,t_z]^\mathsf{T}\) is translation in metres
-                along camera right/down/forward. The angles are displayed in
-                degrees and converted to radians internally.
                 """
+                A **coordinate frame** is the origin and axis basis used to
+                express a point. CalibraX transforms a LiDAR point using
+                homogeneous coordinates: it applies the nominal axis
+                conversion first, followed by the estimated camera-frame
+                perturbation.
+                """
+            )
+            st.latex(
+                r"\tilde p_C=T_{CL}\tilde p_L,\qquad "
+                r"T_{CL}=T_{\mathrm{perturb}}T_0,\qquad "
+                r"T_{\mathrm{perturb}}=\begin{bmatrix}R_{\mathrm{perturb}}&t_C\\0&1\end{bmatrix}"
+            )
+            st.markdown(
+                "Here `T_0` is the fixed nominal conversion; "
+                "`R_perturb` comes from the camera-frame lowercase `xyz` "
+                "Euler angles (roll, pitch, yaw); and `t_C = (tx, ty, tz)` "
+                "is translation in metres along camera right/down/forward. "
+                "The UI shows angles in degrees and the calculation uses radians."
             )
         with st.expander("Intrinsics, focal length, and principal point"):
             st.markdown(
-                r"""
-                The **intrinsic matrix** \(K\) expresses camera projection
-                parameters. Here the image is 1280 × 720, \(f_x=f_y=800\)
-                pixels, and the principal point is \((c_x,c_y)=(640,360)\):
-
-                \[
-                K=\begin{bmatrix}f_x&0&c_x\\0&f_y&c_y\\0&0&1\end{bmatrix},
-                \qquad
-                \begin{bmatrix}u\\v\\1\end{bmatrix}
-                \sim K\begin{bmatrix}X_C/Z_C\\Y_C/Z_C\\1\end{bmatrix}.
-                \]
-
-                Equivalently, \(u=f_xX_C/Z_C+c_x\) and
-                \(v=f_yY_C/Z_C+c_y\). \(X_C,Y_C,Z_C\) are the transformed
-                camera coordinates, \(Z_C>0\) is forward depth, \(u,v\) are
-                pixel coordinates, \(f_x,f_y\) are focal lengths in pixels,
-                and \((c_x,c_y)\) is the image centre/principal point.
                 """
+                The **intrinsic matrix** `K` contains the camera projection
+                parameters. CalibraX uses an image size of 1280 × 720 pixels,
+                focal lengths of 800 pixels, and a principal point at
+                (640, 360).
+                """
+            )
+            st.latex(
+                r"K=\begin{bmatrix}f_x&0&c_x\\0&f_y&c_y\\0&0&1\end{bmatrix}"
+            )
+            st.latex(
+                r"u=f_x\frac{X_C}{Z_C}+c_x,\qquad "
+                r"v=f_y\frac{Y_C}{Z_C}+c_y"
+            )
+            st.markdown(
+                "Here `X_C`, `Y_C`, and `Z_C` are camera-frame coordinates; "
+                "`Z_C` is forward depth; `u` and `v` are pixel coordinates; "
+                "`f_x` and `f_y` are focal lengths in pixels; and "
+                "`(c_x, c_y)` is the principal point."
             )
         with st.expander("What is reprojection error?"):
             st.markdown(
-                r"""
-                For \(N\) known 3D-to-2D matches, let \((u_i,v_i)\) be the
-                predicted pixel and \((u_i^*,v_i^*)\) its reference pixel.
-                CalibraX reports the root mean square of the 2D Euclidean
-                residual:
-
-                \[
-                \mathrm{RMSE}=
-                \sqrt{\frac{1}{N}\sum_{i=1}^{N}
-                \left[(u_i-u_i^*)^2+(v_i-v_i^*)^2\right]}\ \mathrm{pixels}.
-                \]
-
-                It summarizes how far the projected returns are from their
-                paired pixels. The optimizer minimizes the corresponding
-                mean squared residual and keeps points in front of the camera.
                 """
+                For `N` known 3D-to-2D matches, `(u_i, v_i)` is the predicted
+                pixel and `(u_i*, v_i*)` is its reference pixel. CalibraX
+                reports the root mean square 2D residual in pixels:
+                """
+            )
+            st.latex(
+                r"\mathrm{RMSE}=\sqrt{\frac{1}{N}\sum_{i=1}^{N}"
+                r"\left[(u_i-u_i^*)^2+(v_i-v_i^*)^2\right]}\;\text{pixels}"
+            )
+            st.markdown(
+                "This summarizes how far projected points are from their "
+                "paired pixels. The optimizer minimizes the corresponding "
+                "mean squared residual and keeps points in front of the camera."
             )
 
     with workflow_tab:
