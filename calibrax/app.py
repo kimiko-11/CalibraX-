@@ -20,6 +20,7 @@ from geometry import (
     rotation_error_degrees,
     transform_points,
 )
+from learning import render_learning_section
 from noise_experiment import (
     EXPERIMENT_INITIAL_PARAMETERS,
     MONTE_CARLO_MASTER_SEED_DEFAULT,
@@ -463,6 +464,8 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+render_learning_section()
 
 camera_points = transform_points(
     scene["lidar_correspondences"], lidar_to_camera_transform(parameters)
